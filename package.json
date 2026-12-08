@@ -1,0 +1,39 @@
+{
+  "name": "stategraph-intelligence-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-powered State Machine Intelligence Platform for generating, validating, editing, simulating, and exporting formal state transition models.",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "benchmark": "vitest run tests/benchmark.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
+    "@xyflow/react": "^13.0.3",
+    "ajv": "^8.20.0",
+    "elkjs": "^0.12.2",
+    "html-to-image": "^1.11.13",
+    "jspdf": "^4.2.1",
+    "lucide-react": "^1.89.0",
+    "mermaid": "^12.4.1",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "xstate": "^5.33.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
