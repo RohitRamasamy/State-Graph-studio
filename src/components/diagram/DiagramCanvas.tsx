@@ -19,6 +19,7 @@ import {
 } from '@xyflow/react';
 import {
   Code2,
+  Crosshair,
   Download,
   FileCode2,
   GitBranch,
@@ -28,6 +29,7 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  Scan,
   Undo2,
 } from 'lucide-react';
 import { ContainerStateNode, StateNode, TransitionEdge } from '@/components/diagram/CustomNodes';
@@ -42,11 +44,12 @@ import {
 } from '@/lib/diagram/exporter';
 import {
   buildReactFlowElements,
-  chooseAutoDirection,
   layoutWithDagre,
   layoutWithElk,
+  resolveLayoutPlan,
   simplifyModelForDisplay,
-  type LayoutDirection,
+  type LayoutMode,
+  type Point2D,
   type StateFlowNodeData,
   type TransitionFlowEdgeData,
 } from '@/lib/diagram/layout';
@@ -103,7 +106,7 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
 
   const [viewMode, setViewMode] = useState<'graph' | 'mermaid' | 'json'>('graph');
   const [detailMode, setDetailMode] = useState<'simple' | 'detailed'>('simple');
-  const [directionMode, setDirectionMode] = useState<LayoutDirection>('AUTO');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('AUTO');
   const [collapsedIds, setCollapsedIds] = useState<string[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -112,15 +115,20 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
   const [edges, setEdges] = useState<Edge<TransitionFlowEdgeData>[]>([]);
   const [layoutTrigger, setLayoutTrigger] = useState(0);
 
+  const manualPositionsRef = useRef<Map<string, Point2D>>(new Map());
+  const prevModelIdRef = useRef<string>(model.id);
+
+  const simpleModel = useMemo(() => simplifyModelForDisplay(model), [model]);
   const displayedModel = useMemo(
-    () => (detailMode === 'simple' ? simplifyModelForDisplay(model) : model),
-    [detailMode, model]
+    () => (detailMode === 'simple' ? simpleModel : model),
+    [detailMode, simpleModel, model]
   );
 
-  const effectiveDirection: 'LR' | 'TB' = useMemo(
-    () => (directionMode === 'AUTO' ? chooseAutoDirection(displayedModel) : directionMode),
-    [directionMode, displayedModel]
+  const layoutPlan = useMemo(
+    () => resolveLayoutPlan(displayedModel, layoutMode),
+    [displayedModel, layoutMode]
   );
+  const effectiveDirection = layoutPlan.direction;
 
   const severityMaps = useMemo(() => {
     const stateMap = new Map<string, 'critical' | 'warning' | 'info' | 'unverified_assumption'>();
@@ -143,7 +151,15 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
     setCollapsedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }, []);
 
-  // Recompute React Flow nodes/edges and run ELK layout when model structure changes
+  // Reset manual position overrides when switching to a brand-new generated model
+  useEffect(() => {
+    if (prevModelIdRef.current !== model.id) {
+      manualPositionsRef.current.clear();
+      prevModelIdRef.current = model.id;
+    }
+  }, [model.id]);
+
+  // Run ELK orthogonal layout when model topology, detail mode, or layout mode changes
   useEffect(() => {
     let cancelled = false;
     const built = buildReactFlowElements(displayedModel, {
@@ -156,7 +172,6 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
 
     const enrichedNodes = built.nodes.map((n) => ({
       ...n,
-      selected: n.id === selectedStateId,
       data: {
         ...n.data,
         onToggleCollapse: toggleCollapse,
@@ -165,36 +180,41 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
 
     const enrichedEdges = built.edges.map((e) => ({
       ...e,
-      selected: e.id === selectedTransitionId,
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        width: 18,
-        height: 18,
-        color: e.data?.transition.isExceptionPath ? '#f43f5e' : '#94a3b8',
+        width: 17,
+        height: 17,
+        color: e.data?.transition.isExceptionPath
+          ? '#f43f5e'
+          : e.data?.semanticRole === 'retry'
+            ? '#f59e0b'
+            : '#94a3b8',
       },
     }));
 
-    // Use synchronous Dagre initially for instant render, then refine with ELK if needed
-    const allHaveSavedPos =
-      detailMode === 'detailed' &&
-      layoutTrigger === 0 &&
-      displayedModel.states.length > 0 &&
-      displayedModel.states.every((s) => Boolean(s.metadata?.position));
+    const dagreInit = layoutWithDagre(
+      enrichedNodes,
+      enrichedEdges,
+      effectiveDirection,
+      layoutPlan.compact
+    );
+    setNodes(dagreInit.nodes);
+    setEdges(dagreInit.edges);
 
-    if (allHaveSavedPos) {
-      setNodes(enrichedNodes);
-      setEdges(enrichedEdges);
-      return;
-    }
-
-    const dagreLaid = layoutWithDagre(enrichedNodes, enrichedEdges, effectiveDirection);
-    setNodes(dagreLaid);
-    setEdges(enrichedEdges);
-
-    layoutWithElk(enrichedNodes, enrichedEdges, effectiveDirection).then((elkNodes) => {
+    layoutWithElk(enrichedNodes, enrichedEdges, {
+      mode: layoutMode,
+      model: displayedModel,
+    }).then((elkResult) => {
       if (cancelled) return;
-      setNodes(elkNodes);
-      window.requestAnimationFrame(() => fitView({ padding: 0.18, duration: 250 }));
+      const mergedNodes = elkResult.nodes.map((n) => {
+        const manualPos = manualPositionsRef.current.get(n.id);
+        return manualPos ? { ...n, position: manualPos } : n;
+      });
+      setNodes(mergedNodes);
+      setEdges(elkResult.edges);
+      window.requestAnimationFrame(() =>
+        fitView({ padding: 0.16, minZoom: 0.25, maxZoom: 1.25, duration: 220 })
+      );
     });
 
     return () => {
@@ -202,17 +222,27 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
     };
   }, [
     displayedModel,
-    detailMode,
+    layoutMode,
+    layoutPlan.compact,
     activeSimStateIds,
     collapsedIds,
     severityMaps,
     effectiveDirection,
-    selectedStateId,
-    selectedTransitionId,
     layoutTrigger,
     toggleCollapse,
     fitView,
   ]);
+
+  // Apply selection styling cheaply without triggering ELK re-layout
+  const renderedNodes = useMemo(
+    () => nodes.map((n) => ({ ...n, selected: n.id === selectedStateId })),
+    [nodes, selectedStateId]
+  );
+
+  const renderedEdges = useMemo(
+    () => edges.map((e) => ({ ...e, selected: e.id === selectedTransitionId })),
+    [edges, selectedTransitionId]
+  );
 
   const handleNodesChange: OnNodesChange<Node<StateFlowNodeData>> = useCallback((changes) => {
     setNodes((nds) => changes.applyTo(nds));
@@ -220,6 +250,7 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
 
   const handleNodeDragStop: OnNodeDrag<Node<StateFlowNodeData>> = useCallback(
     (_event, node) => {
+      manualPositionsRef.current.set(node.id, node.position);
       onPersistNodePosition(node.id, node.position);
     },
     [onPersistNodePosition]
@@ -370,33 +401,74 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
 
               <select
                 value={detailMode}
-                onChange={(e) => setDetailMode(e.target.value as 'simple' | 'detailed')}
+                onChange={(e) => {
+                  manualPositionsRef.current.clear();
+                  setDetailMode(e.target.value as 'simple' | 'detailed');
+                }}
                 className="rounded-md border border-indigo-500/40 bg-indigo-950/50 px-2 py-1 text-xs font-medium text-indigo-200"
                 title="Switch between concise Simple View and Full Canonical Detail View"
               >
-                <option value="simple">Simple View ({displayedModel.states.length})</option>
+                <option value="simple">Simple View ({simpleModel.states.length})</option>
                 <option value="detailed">Full Detail ({model.states.length})</option>
               </select>
 
               <select
-                value={directionMode}
-                onChange={(e) => setDirectionMode(e.target.value as LayoutDirection)}
+                value={layoutMode}
+                onChange={(e) => {
+                  manualPositionsRef.current.clear();
+                  setLayoutMode(e.target.value as LayoutMode);
+                }}
                 className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
-                title="Diagram Layout Orientation"
+                title="Graph Layout Algorithm & Direction"
               >
-                <option value="AUTO">Layout: Auto ({effectiveDirection})</option>
-                <option value="LR">Horizontal (LR)</option>
-                <option value="TB">Vertical (TB)</option>
+                <option value="AUTO">Layout: Auto ({layoutPlan.effectiveMode})</option>
+                <option value="LR">Left to Right</option>
+                <option value="TB">Top to Bottom</option>
+                <option value="HIERARCHICAL">Hierarchical</option>
+                <option value="COMPACT">Compact</option>
+                <option value="RADIAL">Radial</option>
               </select>
 
               <button
                 type="button"
-                onClick={() => setLayoutTrigger((n) => n + 1)}
-                title="Re-run ELK Auto-Layout"
+                onClick={() => {
+                  manualPositionsRef.current.clear();
+                  setLayoutTrigger((n) => n + 1);
+                }}
+                title="Clear manual offsets and re-run ELK Orthogonal Layout"
                 className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800"
               >
                 <RefreshCw className="h-3 w-3" /> Re-layout
               </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  fitView({ padding: 0.16, minZoom: 0.25, maxZoom: 1.25, duration: 250 })
+                }
+                title="Fit Diagram to Canvas"
+                className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800"
+              >
+                <Scan className="h-3 w-3" /> Fit
+              </button>
+
+              {selectedStateId && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    fitView({
+                      nodes: [{ id: selectedStateId }],
+                      padding: 0.45,
+                      maxZoom: 1.25,
+                      duration: 250,
+                    })
+                  }
+                  title="Zoom to Selected State"
+                  className="flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-950/60 px-2 py-1 text-xs text-indigo-200 hover:bg-indigo-900/70"
+                >
+                  <Crosshair className="h-3 w-3" /> Focus
+                </button>
+              )}
 
               <button
                 type="button"
@@ -511,8 +583,8 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
       ) : viewMode === 'graph' ? (
         <div className="relative flex-1">
           <ReactFlow
-            nodes={nodes}
-            edges={edges}
+            nodes={renderedNodes}
+            edges={renderedEdges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             onNodesChange={handleNodesChange}
@@ -531,25 +603,46 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
               onSelectTransition(null);
             }}
             fitView
-            minZoom={0.15}
-            maxZoom={2.2}
+            fitViewOptions={{ padding: 0.16, minZoom: 0.25, maxZoom: 1.25 }}
+            minZoom={0.25}
+            maxZoom={2.0}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#1e293b" />
             <Controls position="bottom-left" showInteractive={false} />
             <MiniMap
               nodeColor={(n) => {
-                const st = (n.data as StateFlowNodeData | undefined)?.state;
-                if (st?.isFinal) return '#10b981';
-                if (st?.isInitial) return '#6366f1';
+                const d = n.data as StateFlowNodeData | undefined;
+                if (d?.isErrorState) return '#f43f5e';
+                if (d?.state?.isFinal) return '#10b981';
+                if (d?.state?.isInitial) return '#6366f1';
                 return '#334155';
               }}
               maskColor="rgba(9, 13, 22, 0.78)"
-              style={{ backgroundColor: '#0f172a', border: '1px solid #1e293b' }}
+              style={{
+                backgroundColor: '#0f172a',
+                border: '1px solid #1e293b',
+                width: 120,
+                height: 78,
+              }}
             />
-            <Panel position="top-left" className="rounded-md border border-slate-800 bg-slate-950/85 px-2.5 py-1 text-[11px] text-slate-400">
-              {detailMode === 'simple' && displayedModel.states.length < model.states.length
-                ? `Simple View (${displayedModel.states.length}/${model.states.length} states · ${model.requirementReferences.length} reqs preserved)`
-                : 'Tip: Drag from a handle to another state (or same state for self-loop) to add a transition.'}
+            <Panel position="bottom-center" className="rounded-md border border-slate-800 bg-slate-950/90 px-3 py-1 text-[11px] text-slate-300 shadow-lg">
+              {detailMode === 'simple' && simpleModel.states.length < model.states.length ? (
+                <span>
+                  Simple View: {model.states.length - simpleModel.states.length} pass-through state(s) folded ·{' '}
+                  {model.transitions.length - simpleModel.transitions.length} transition(s) condensed ·{' '}
+                  <button
+                    type="button"
+                    onClick={() => setDetailMode('detailed')}
+                    className="font-semibold text-indigo-300 hover:underline"
+                  >
+                    Show Full Detail ({model.states.length})
+                  </button>
+                </span>
+              ) : (
+                <span>
+                  {renderedNodes.length} states · {renderedEdges.length} transitions · Drag handles to connect
+                </span>
+              )}
             </Panel>
           </ReactFlow>
         </div>

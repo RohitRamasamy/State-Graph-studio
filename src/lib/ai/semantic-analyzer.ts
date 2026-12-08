@@ -901,7 +901,7 @@ export function buildModelFromSemantics(params: {
       // Positive conditional branch: "If payment succeeds, order is confirmed and sent for processing"
       const clauses = rawConseq.split(/\s+and\s+(?:then\s+)?(?:is\s+|are\s+|gets\s+|sent\s+for\s+)?/i).filter(Boolean);
       let prevId = findMentionedStateId(condLower) ?? verificationStateId ?? activeLastStateId;
-      const condVar = toIdentifier(rawCond.slice(0, 28));
+      const condVar = toIdentifier(rawCond.slice(0, 36));
       contextVars.set(condVar, {
         name: condVar,
         type: 'boolean',
@@ -919,7 +919,7 @@ export function buildModelFromSemantics(params: {
           addTransition({
             source: prevId,
             target: st.id,
-            event: cIdx === 0 ? toIdentifier(rawCond.slice(0, 22)).toUpperCase() : `PROCEED_TO_${st.id.toUpperCase()}`,
+            event: cIdx === 0 ? toIdentifier(rawCond.slice(0, 36)).toUpperCase() : `PROCEED_TO_${st.id.toUpperCase()}`,
             guard: cIdx === 0 ? `${condVar} == true` : null,
             guardEvaluable: cIdx === 0,
             description: cl.trim(),
@@ -1028,6 +1028,7 @@ export function buildModelFromSemantics(params: {
       description: 'Parallel execution container with orthogonal active regions.',
     });
     const branches = parallelSplitMatch[1]
+      .replace(/\s+(?:execute|run|occur|happen)\s+(?:concurrently|simultaneously|in\s+parallel).*$/i, '')
       .split(/,|and/i)
       .map((b) => b.trim())
       .filter((b) => b.length > 2)
