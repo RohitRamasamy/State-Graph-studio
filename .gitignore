@@ -6,3 +6,5 @@ data/
 dist/
 coverage/
 *.log
+next-env.d.ts
+tsconfig.tsbuildinfo
