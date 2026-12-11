@@ -212,13 +212,39 @@ export function LeftPanel(props: LeftPanelProps) {
             className="w-full resize-none bg-transparent text-xs leading-relaxed text-slate-100 placeholder-slate-500 focus:outline-none"
           />
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2">
-            <span className="text-[10px] text-slate-500">⌘ + Enter to generate</span>
+            <select
+              value=""
+              onChange={(e) => {
+                const ex = QUICK_EXAMPLES.find((x) => x.id === e.target.value);
+                if (!ex) return;
+                onChangeName(ex.label);
+                onChangeDescription(ex.prompt);
+                setAnswers({});
+                setEditedAssumptions({});
+                onGenerate({
+                  overrideName: ex.label,
+                  overrideDescription: ex.prompt,
+                  skipAnalysisGate: false,
+                });
+              }}
+              className="max-w-[140px] truncate rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-600 focus:outline-none"
+              title="Load an example problem"
+            >
+              <option value="" disabled>
+                Examples ▾
+              </option>
+              {QUICK_EXAMPLES.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.label}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               disabled={isGenerating || !problemDescription.trim()}
               onClick={() => onGenerate({ skipAnalysisGate: false })}
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Generate State Machine"
+              title="Generate State Machine (⌘+Enter)"
             >
               {isGenerating ? (
                 <>
@@ -233,30 +259,6 @@ export function LeftPanel(props: LeftPanelProps) {
               )}
             </button>
           </div>
-        </div>
-
-        {/* One-Click Quick Idea Chips */}
-        <div className="flex flex-wrap gap-1.5">
-          {QUICK_EXAMPLES.map((ex) => (
-            <button
-              key={ex.id}
-              type="button"
-              onClick={() => {
-                onChangeName(ex.label);
-                onChangeDescription(ex.prompt);
-                setAnswers({});
-                setEditedAssumptions({});
-                onGenerate({
-                  overrideName: ex.label,
-                  overrideDescription: ex.prompt,
-                  skipAnalysisGate: false,
-                });
-              }}
-              className="rounded-full border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-indigo-500/60 hover:text-white"
-            >
-              {ex.label}
-            </button>
-          ))}
         </div>
 
         {securityWarnings.length > 0 && (
@@ -281,28 +283,32 @@ export function LeftPanel(props: LeftPanelProps) {
               </span>
               {classification && (
                 <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                     classification === 'VALID_STATE_BASED'
-                      ? 'bg-emerald-500/20 text-emerald-300'
+                      ? 'bg-emerald-500/15 text-emerald-300'
                       : classification === 'INCOMPLETE_STATE_BASED'
-                        ? 'bg-indigo-500/20 text-indigo-300'
+                        ? 'bg-indigo-500/15 text-indigo-300'
                         : classification === 'AMBIGUOUS'
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-rose-500/20 text-rose-300'
+                          ? 'bg-amber-500/15 text-amber-300'
+                          : 'bg-rose-500/15 text-rose-300'
                   }`}
                 >
-                  {classification}
-                  {typeof classificationConfidence === 'number'
-                    ? ` · ${classificationConfidence}%`
-                    : ''}
+                  {classification === 'VALID_STATE_BASED'
+                    ? 'Ready'
+                    : classification === 'INCOMPLETE_STATE_BASED'
+                      ? 'Needs Details'
+                      : classification === 'AMBIGUOUS'
+                        ? 'Multiple Paths'
+                        : 'Not State-Based'}
                 </span>
               )}
             </div>
-            {classificationSummary && (
+            {classificationSummary ? (
               <p className="mt-1.5 leading-relaxed text-slate-200">{classificationSummary}</p>
-            )}
-            {generationStage && (
-              <p className="mt-1 text-[10px] text-slate-400">{generationStage}</p>
+            ) : (
+              generationStage && (
+                <p className="mt-1.5 leading-relaxed text-slate-300">{generationStage}</p>
+              )
             )}
           </div>
         )}

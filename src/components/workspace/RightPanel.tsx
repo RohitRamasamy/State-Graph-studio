@@ -508,38 +508,51 @@ export function RightPanel(props: RightPanelProps) {
                 </button>
               </div>
             ) : (
-              <div className="space-y-4">
-                <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs">
-                  <div className="font-semibold text-slate-200">{model.name}</div>
-                  <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
-                    <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-indigo-300">
+              <div className="space-y-3">
+                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5 text-xs">
+                  <div className="font-semibold text-slate-100">{model.name}</div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
+                    <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-indigo-300">
                       {model.domain}
                     </span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-slate-300">
-                      {model.modellingType}
-                    </span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
-                      v{model.modelVersion}
+                    <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
+                      {model.states.length} states · {model.transitions.length} transitions
                     </span>
                   </div>
-                  <p className="mt-2 text-[11px] text-slate-400">
-                    Click any state or transition on the canvas to edit its properties.
+                  <p className="mt-2.5 text-[11px] text-slate-400">
+                    Click any state or arrow on the diagram to edit its name, guard, or actions.
                   </p>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('simulate')}
+                      className="flex-1 rounded-lg bg-emerald-600/20 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-600/30"
+                    >
+                      Simulate Flow
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('validate')}
+                      className="flex-1 rounded-lg bg-slate-800 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      Audit ({validation.metrics.overallQuality.label})
+                    </button>
+                  </div>
                 </div>
 
-                {/* Context Variables */}
-                <div>
-                  <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Extended State Variables ({model.contextVariables.length})
-                  </h4>
-                  {model.contextVariables.length === 0 ? (
-                    <p className="text-[11px] text-slate-500">No context variables declared.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {model.contextVariables.map((v) => (
+                {/* Collapsible Context Variables */}
+                <details className="rounded-xl border border-slate-800 bg-slate-900/40">
+                  <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-slate-300 hover:text-white">
+                    Context Variables ({model.contextVariables.length})
+                  </summary>
+                  <div className="space-y-1.5 border-t border-slate-800 p-2.5">
+                    {model.contextVariables.length === 0 ? (
+                      <p className="text-[11px] text-slate-500">No context variables declared.</p>
+                    ) : (
+                      model.contextVariables.map((v) => (
                         <div
                           key={v.name}
-                          className="rounded border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-[11px]"
+                          className="rounded border border-slate-800 bg-slate-950/60 px-2.5 py-1.5 text-[11px]"
                         >
                           <div className="flex items-center justify-between font-mono">
                             <span className="text-amber-300">{v.name}</span>
@@ -549,24 +562,24 @@ export function RightPanel(props: RightPanelProps) {
                           </div>
                           <div className="text-[10px] text-slate-400">{v.description}</div>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                      ))
+                    )}
+                  </div>
+                </details>
 
-                {/* Assumptions */}
-                <div>
-                  <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Assumptions &amp; Unresolved ({model.assumptions.length})
-                  </h4>
-                  {model.assumptions.length === 0 ? (
-                    <p className="text-[11px] text-slate-500">No unverified assumptions recorded.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {model.assumptions.map((a) => (
+                {/* Collapsible Assumptions */}
+                <details className="rounded-xl border border-slate-800 bg-slate-900/40" open={model.assumptions.some((a) => !a.verified)}>
+                  <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-slate-300 hover:text-white">
+                    Assumptions ({model.assumptions.length})
+                  </summary>
+                  <div className="space-y-1.5 border-t border-slate-800 p-2.5">
+                    {model.assumptions.length === 0 ? (
+                      <p className="text-[11px] text-slate-500">No unverified assumptions recorded.</p>
+                    ) : (
+                      model.assumptions.map((a) => (
                         <div
                           key={a.id}
-                          className="rounded border border-slate-800 bg-slate-900/70 p-2 text-[11px]"
+                          className="rounded border border-slate-800 bg-slate-950/70 p-2 text-[11px]"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <span className="text-slate-200">{a.statement}</span>
@@ -583,10 +596,10 @@ export function RightPanel(props: RightPanelProps) {
                             </button>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                      ))
+                    )}
+                  </div>
+                </details>
               </div>
             )}
           </div>

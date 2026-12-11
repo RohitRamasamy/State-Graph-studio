@@ -5,6 +5,8 @@ import {
   BarChart3,
   Cpu,
   LayoutDashboard,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Save,
   Settings,
@@ -66,6 +68,7 @@ export default function HomePage() {
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
   const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<RightTabId>('inspect');
+  const [showInspector, setShowInspector] = useState(true);
 
   // Generation & AI status
   const [isGenerating, setIsGenerating] = useState(false);
@@ -298,28 +301,23 @@ export default function HomePage() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090d16] text-slate-100">
-      {/* Top Global Navigation */}
-      <header className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-950 px-4 py-2.5">
-        <div className="flex items-center gap-5">
+      {/* Clean Top Navigation */}
+      <header className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-950 px-4 py-2">
+        <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white">
               <Cpu className="h-4 w-4" />
             </div>
-            <div>
-              <div className="text-sm font-bold tracking-tight text-slate-100">
-                StateGraph Studio
-              </div>
-              <div className="text-[10px] text-slate-400">
-                State Transition Intelligence Platform
-              </div>
-            </div>
+            <span className="text-sm font-bold tracking-tight text-slate-100">
+              StateGraph Studio
+            </span>
           </div>
 
           <nav className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setView('dashboard')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                 view === 'dashboard'
                   ? 'bg-slate-800 text-white'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
@@ -330,7 +328,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setView('workspace')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                 view === 'workspace'
                   ? 'bg-slate-800 text-white'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
@@ -341,18 +339,18 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setView('benchmark')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                 view === 'benchmark'
                   ? 'bg-slate-800 text-white'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
               }`}
             >
-              <BarChart3 className="h-3.5 w-3.5" /> 30-Domain Benchmark
+              <BarChart3 className="h-3.5 w-3.5" /> Benchmark
             </button>
           </nav>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {saveToast && (
             <span className="rounded-md border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-1 text-xs text-emerald-300">
               {saveToast}
@@ -375,27 +373,42 @@ export default function HomePage() {
               setSimulation(createSimulationSession(blank));
               setView('workspace');
             }}
-            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
           >
             <Plus className="h-3.5 w-3.5" /> New
           </button>
 
           {view === 'workspace' && (
-            <button
-              type="button"
-              onClick={handleSaveDiagram}
-              className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-            >
-              <Save className="h-3.5 w-3.5" /> Save
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleSaveDiagram}
+                className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                <Save className="h-3.5 w-3.5" /> Save
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowInspector((s) => !s)}
+                title={showInspector ? 'Hide Inspector Panel' : 'Show Inspector Panel'}
+                className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+              >
+                {showInspector ? (
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </>
           )}
 
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+            title="Settings"
+            className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
           >
-            <Settings className="h-3.5 w-3.5" /> Settings
+            <Settings className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
@@ -452,7 +465,11 @@ export default function HomePage() {
         )}
 
         {view === 'workspace' && (
-          <div className="grid h-full grid-cols-1 overflow-y-auto lg:grid-cols-[340px_1fr_360px] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+          <div
+            className={`grid h-full grid-cols-1 overflow-y-auto lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden ${
+              showInspector ? 'lg:grid-cols-[300px_1fr_320px]' : 'lg:grid-cols-[300px_1fr]'
+            }`}
+          >
             <LeftPanel
               machineName={model.name}
               problemDescription={model.problemDescription}
@@ -488,11 +505,17 @@ export default function HomePage() {
               onRedo={handleRedo}
               onSelectState={(id) => {
                 setSelectedStateId(id);
-                if (id) setRightTab('inspect');
+                if (id) {
+                  setRightTab('inspect');
+                  setShowInspector(true);
+                }
               }}
               onSelectTransition={(id) => {
                 setSelectedTransitionId(id);
-                if (id) setRightTab('inspect');
+                if (id) {
+                  setRightTab('inspect');
+                  setShowInspector(true);
+                }
               }}
               onAddState={(type: StateNodeType) => {
                 const label =
@@ -535,83 +558,85 @@ export default function HomePage() {
               }}
             />
 
-            <RightPanel
-              activeTab={rightTab}
-              onTabChange={setRightTab}
-              model={model}
-              validation={validation}
-              selectedStateId={selectedStateId}
-              selectedTransitionId={selectedTransitionId}
-              simulation={simulation}
-              savedVersions={savedVersions}
-              onSelectState={setSelectedStateId}
-              onSelectTransition={setSelectedTransitionId}
-              onUpdateState={(id, patch: Partial<CanonicalState> & { newId?: string }) => {
-                const res = updateStateInModel(model, id, patch);
-                if (res.error) {
-                  setEditError(res.error);
-                  return;
-                }
-                commitModelEdit(res.model, true);
-              }}
-              onDeleteState={(id) => {
-                const next = deleteStateFromModel(model, id);
-                commitModelEdit(next, true);
-                setSelectedStateId(null);
-              }}
-              onAddTransition={(params) => {
-                const res = addTransitionToModel(model, params);
-                if (res.error) {
-                  setEditError(res.error);
-                  return;
-                }
-                commitModelEdit(res.model, true);
-                if (res.createdTransition) {
+            {showInspector && (
+              <RightPanel
+                activeTab={rightTab}
+                onTabChange={setRightTab}
+                model={model}
+                validation={validation}
+                selectedStateId={selectedStateId}
+                selectedTransitionId={selectedTransitionId}
+                simulation={simulation}
+                savedVersions={savedVersions}
+                onSelectState={setSelectedStateId}
+                onSelectTransition={setSelectedTransitionId}
+                onUpdateState={(id, patch: Partial<CanonicalState> & { newId?: string }) => {
+                  const res = updateStateInModel(model, id, patch);
+                  if (res.error) {
+                    setEditError(res.error);
+                    return;
+                  }
+                  commitModelEdit(res.model, true);
+                }}
+                onDeleteState={(id) => {
+                  const next = deleteStateFromModel(model, id);
+                  commitModelEdit(next, true);
                   setSelectedStateId(null);
-                  setSelectedTransitionId(res.createdTransition.id);
+                }}
+                onAddTransition={(params) => {
+                  const res = addTransitionToModel(model, params);
+                  if (res.error) {
+                    setEditError(res.error);
+                    return;
+                  }
+                  commitModelEdit(res.model, true);
+                  if (res.createdTransition) {
+                    setSelectedStateId(null);
+                    setSelectedTransitionId(res.createdTransition.id);
+                  }
+                }}
+                onUpdateTransition={(id, patch: Partial<CanonicalTransition>) => {
+                  const res = updateTransitionInModel(model, id, patch);
+                  if (res.error) {
+                    setEditError(res.error);
+                    return;
+                  }
+                  commitModelEdit(res.model, true);
+                }}
+                onDeleteTransition={(id) => {
+                  const next = deleteTransitionFromModel(model, id);
+                  commitModelEdit(next, true);
+                  setSelectedTransitionId(null);
+                }}
+                onVerifyAssumption={(assumptionId, verified) => {
+                  const next: StateMachineModel = {
+                    ...model,
+                    assumptions: model.assumptions.map((a) =>
+                      a.id === assumptionId
+                        ? {
+                            ...a,
+                            verified,
+                            source: verified ? 'user_confirmed' : 'ai_inferred',
+                          }
+                        : a
+                    ),
+                  };
+                  commitModelEdit(next, false);
+                }}
+                onStepSimulation={(params) => {
+                  const res = stepSimulation(model, simulation, params);
+                  setSimulation(res.session);
+                  return { fired: res.fired, blockedReasons: res.blockedReasons };
+                }}
+                onUpdateSimContext={(ctx) =>
+                  setSimulation((s) => ({ ...s, context: ctx }))
                 }
-              }}
-              onUpdateTransition={(id, patch: Partial<CanonicalTransition>) => {
-                const res = updateTransitionInModel(model, id, patch);
-                if (res.error) {
-                  setEditError(res.error);
-                  return;
-                }
-                commitModelEdit(res.model, true);
-              }}
-              onDeleteTransition={(id) => {
-                const next = deleteTransitionFromModel(model, id);
-                commitModelEdit(next, true);
-                setSelectedTransitionId(null);
-              }}
-              onVerifyAssumption={(assumptionId, verified) => {
-                const next: StateMachineModel = {
-                  ...model,
-                  assumptions: model.assumptions.map((a) =>
-                    a.id === assumptionId
-                      ? {
-                          ...a,
-                          verified,
-                          source: verified ? 'user_confirmed' : 'ai_inferred',
-                        }
-                      : a
-                  ),
-                };
-                commitModelEdit(next, false);
-              }}
-              onStepSimulation={(params) => {
-                const res = stepSimulation(model, simulation, params);
-                setSimulation(res.session);
-                return { fired: res.fired, blockedReasons: res.blockedReasons };
-              }}
-              onUpdateSimContext={(ctx) =>
-                setSimulation((s) => ({ ...s, context: ctx }))
-              }
-              onResetSimulation={() => setSimulation(createSimulationSession(model))}
-              onApplyRegeneratedModel={(nextModel) => {
-                commitModelEdit(nextModel, true);
-              }}
-            />
+                onResetSimulation={() => setSimulation(createSimulationSession(model))}
+                onApplyRegeneratedModel={(nextModel) => {
+                  commitModelEdit(nextModel, true);
+                }}
+              />
+            )}
           </div>
         )}
       </main>

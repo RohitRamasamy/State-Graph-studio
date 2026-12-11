@@ -18,12 +18,13 @@ import {
   type OnNodesChange,
 } from '@xyflow/react';
 import {
+  ChevronDown,
   Code2,
   Crosshair,
   Download,
   FileCode2,
   GitBranch,
-  Layers,
+  Map as MapIcon,
   Maximize2,
   Minimize2,
   Plus,
@@ -109,6 +110,8 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('AUTO');
   const [collapsedIds, setCollapsedIds] = useState<string[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showMinimap, setShowMinimap] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [nodes, setNodes] = useState<Node<StateFlowNodeData>[]>([]);
@@ -233,15 +236,26 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
     fitView,
   ]);
 
-  // Apply selection styling cheaply without triggering ELK re-layout
+  // Apply selection & detail-density props cheaply without triggering ELK re-layout
+  const isCompact = detailMode === 'simple';
   const renderedNodes = useMemo(
-    () => nodes.map((n) => ({ ...n, selected: n.id === selectedStateId })),
-    [nodes, selectedStateId]
+    () =>
+      nodes.map((n) => ({
+        ...n,
+        selected: n.id === selectedStateId,
+        data: { ...n.data, compactDisplay: isCompact },
+      })),
+    [nodes, selectedStateId, isCompact]
   );
 
   const renderedEdges = useMemo(
-    () => edges.map((e) => ({ ...e, selected: e.id === selectedTransitionId })),
-    [edges, selectedTransitionId]
+    () =>
+      edges.map((e) => ({
+        ...e,
+        selected: e.id === selectedTransitionId,
+        data: e.data ? { ...e.data, compactDisplay: isCompact } : e.data,
+      })),
+    [edges, selectedTransitionId, isCompact]
   );
 
   const handleNodesChange: OnNodesChange<Node<StateFlowNodeData>> = useCallback((changes) => {
@@ -321,71 +335,92 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
 
   return (
     <div ref={wrapperRef} className="relative flex h-full min-h-[460px] w-full flex-col bg-[#0b1120] lg:min-h-0">
-      {/* Centre Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/90 px-3 py-2">
-        <div className="flex items-center gap-1">
+      {/* Clean Single-Row Canvas Toolbar */}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/90 px-3 py-1.5">
+        <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900/80 p-0.5">
           <button
             type="button"
             onClick={() => setViewMode('graph')}
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-              viewMode === 'graph' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              viewMode === 'graph' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <GitBranch className="h-3.5 w-3.5" /> Interactive Graph
+            <GitBranch className="h-3 w-3" /> Graph
           </button>
           <button
             type="button"
             onClick={() => setViewMode('mermaid')}
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-              viewMode === 'mermaid' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              viewMode === 'mermaid' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Code2 className="h-3.5 w-3.5" /> Mermaid
+            <Code2 className="h-3 w-3" /> Mermaid
           </button>
           <button
             type="button"
             onClick={() => setViewMode('json')}
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-              viewMode === 'json' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              viewMode === 'json' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <FileCode2 className="h-3.5 w-3.5" /> Canonical JSON
+            <FileCode2 className="h-3 w-3" /> JSON
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5">
           {viewMode === 'graph' && (
             <>
-              <button
-                type="button"
-                onClick={() => onAddState('normal')}
-                className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:border-indigo-500 hover:text-white"
-              >
-                <Plus className="h-3 w-3" /> State
-              </button>
-              <button
-                type="button"
-                onClick={() => onAddState('composite')}
-                className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:border-indigo-500 hover:text-white"
-              >
-                <Layers className="h-3 w-3" /> Composite
-              </button>
-              <button
-                type="button"
-                onClick={() => onAddState('choice')}
-                className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:border-indigo-500 hover:text-white"
-              >
-                + Choice
-              </button>
-
-              <div className="mx-1 h-4 w-px bg-slate-800" />
+              {/* Compact + Add State Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAddOpen((o) => !o)}
+                  className="flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-indigo-500"
+                >
+                  <Plus className="h-3 w-3" /> Add <ChevronDown className="h-3 w-3 text-slate-400" />
+                </button>
+                {addOpen && (
+                  <div className="absolute left-0 z-50 mt-1 w-36 rounded-lg border border-slate-700 bg-slate-950 p-1 shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddOpen(false);
+                        onAddState('normal');
+                      }}
+                      className="w-full rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                    >
+                      + Normal State
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddOpen(false);
+                        onAddState('composite');
+                      }}
+                      className="w-full rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                    >
+                      + Composite
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddOpen(false);
+                        onAddState('choice');
+                      }}
+                      className="w-full rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                    >
+                      + Choice
+                    </button>
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
                 disabled={!canUndo}
                 onClick={onUndo}
                 title="Undo"
-                className="rounded-md p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
+                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
               >
                 <Undo2 className="h-3.5 w-3.5" />
               </button>
@@ -394,10 +429,12 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
                 disabled={!canRedo}
                 onClick={onRedo}
                 title="Redo"
-                className="rounded-md p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
+                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
+
+              <div className="h-4 w-px bg-slate-800" />
 
               <select
                 value={detailMode}
@@ -405,11 +442,11 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
                   manualPositionsRef.current.clear();
                   setDetailMode(e.target.value as 'simple' | 'detailed');
                 }}
-                className="rounded-md border border-indigo-500/40 bg-indigo-950/50 px-2 py-1 text-xs font-medium text-indigo-200"
-                title="Switch between concise Simple View and Full Canonical Detail View"
+                className="rounded-md border border-slate-700/80 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                title="Switch between clean Simple View and Full Detail View"
               >
-                <option value="simple">Simple View ({simpleModel.states.length})</option>
-                <option value="detailed">Full Detail ({model.states.length})</option>
+                <option value="simple">Simple ({simpleModel.states.length})</option>
+                <option value="detailed">Detailed ({model.states.length})</option>
               </select>
 
               <select
@@ -418,12 +455,12 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
                   manualPositionsRef.current.clear();
                   setLayoutMode(e.target.value as LayoutMode);
                 }}
-                className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+                className="rounded-md border border-slate-700/80 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
                 title="Graph Layout Algorithm & Direction"
               >
-                <option value="AUTO">Layout: Auto ({layoutPlan.effectiveMode})</option>
-                <option value="LR">Left to Right</option>
-                <option value="TB">Top to Bottom</option>
+                <option value="AUTO">Auto ({layoutPlan.effectiveMode})</option>
+                <option value="LR">Left → Right</option>
+                <option value="TB">Top → Bottom</option>
                 <option value="HIERARCHICAL">Hierarchical</option>
                 <option value="COMPACT">Compact</option>
                 <option value="RADIAL">Radial</option>
@@ -435,10 +472,10 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
                   manualPositionsRef.current.clear();
                   setLayoutTrigger((n) => n + 1);
                 }}
-                title="Clear manual offsets and re-run ELK Orthogonal Layout"
-                className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800"
+                title="Re-layout Graph"
+                className="rounded-md p-1.5 text-slate-300 hover:bg-slate-800"
               >
-                <RefreshCw className="h-3 w-3" /> Re-layout
+                <RefreshCw className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -446,10 +483,10 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
                 onClick={() =>
                   fitView({ padding: 0.16, minZoom: 0.25, maxZoom: 1.25, duration: 250 })
                 }
-                title="Fit Diagram to Canvas"
-                className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800"
+                title="Fit Diagram to View"
+                className="rounded-md p-1.5 text-slate-300 hover:bg-slate-800"
               >
-                <Scan className="h-3 w-3" /> Fit
+                <Scan className="h-3.5 w-3.5" />
               </button>
 
               {selectedStateId && (
@@ -463,18 +500,29 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
                       duration: 250,
                     })
                   }
-                  title="Zoom to Selected State"
-                  className="flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-950/60 px-2 py-1 text-xs text-indigo-200 hover:bg-indigo-900/70"
+                  title="Focus Selected State"
+                  className="rounded-md bg-indigo-950/60 p-1.5 text-indigo-300 hover:bg-indigo-900/70"
                 >
-                  <Crosshair className="h-3 w-3" /> Focus
+                  <Crosshair className="h-3.5 w-3.5" />
                 </button>
               )}
 
               <button
                 type="button"
+                onClick={() => setShowMinimap((m) => !m)}
+                title="Toggle Minimap"
+                className={`rounded-md p-1.5 transition ${
+                  showMinimap ? 'bg-slate-800 text-indigo-300' : 'text-slate-400 hover:bg-slate-800'
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
                 onClick={toggleFullscreen}
                 title="Toggle Fullscreen"
-                className="rounded-md p-1.5 text-slate-300 hover:bg-slate-800"
+                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
               >
                 {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
               </button>
@@ -609,38 +657,39 @@ function InnerDiagramCanvas(props: DiagramCanvasProps) {
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#1e293b" />
             <Controls position="bottom-left" showInteractive={false} />
-            <MiniMap
-              nodeColor={(n) => {
-                const d = n.data as StateFlowNodeData | undefined;
-                if (d?.isErrorState) return '#f43f5e';
-                if (d?.state?.isFinal) return '#10b981';
-                if (d?.state?.isInitial) return '#6366f1';
-                return '#334155';
-              }}
-              maskColor="rgba(9, 13, 22, 0.78)"
-              style={{
-                backgroundColor: '#0f172a',
-                border: '1px solid #1e293b',
-                width: 120,
-                height: 78,
-              }}
-            />
-            <Panel position="bottom-center" className="rounded-md border border-slate-800 bg-slate-950/90 px-3 py-1 text-[11px] text-slate-300 shadow-lg">
+            {showMinimap && (
+              <MiniMap
+                nodeColor={(n) => {
+                  const d = n.data as StateFlowNodeData | undefined;
+                  if (d?.isErrorState) return '#f43f5e';
+                  if (d?.state?.isFinal) return '#10b981';
+                  if (d?.state?.isInitial) return '#6366f1';
+                  return '#334155';
+                }}
+                maskColor="rgba(9, 13, 22, 0.78)"
+                style={{
+                  backgroundColor: '#0f172a',
+                  border: '1px solid #1e293b',
+                  width: 120,
+                  height: 78,
+                }}
+              />
+            )}
+            <Panel position="bottom-center" className="rounded-full border border-slate-800/80 bg-slate-950/85 px-3 py-1 text-[11px] text-slate-400">
               {detailMode === 'simple' && simpleModel.states.length < model.states.length ? (
                 <span>
-                  Simple View: {model.states.length - simpleModel.states.length} pass-through state(s) folded ·{' '}
-                  {model.transitions.length - simpleModel.transitions.length} transition(s) condensed ·{' '}
+                  Simple View ({simpleModel.states.length}/{model.states.length} states) ·{' '}
                   <button
                     type="button"
                     onClick={() => setDetailMode('detailed')}
-                    className="font-semibold text-indigo-300 hover:underline"
+                    className="font-medium text-indigo-300 hover:underline"
                   >
-                    Show Full Detail ({model.states.length})
+                    Show All
                   </button>
                 </span>
               ) : (
                 <span>
-                  {renderedNodes.length} states · {renderedEdges.length} transitions · Drag handles to connect
+                  {renderedNodes.length} states · {renderedEdges.length} transitions
                 </span>
               )}
             </Panel>

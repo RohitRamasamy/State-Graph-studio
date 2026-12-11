@@ -98,10 +98,11 @@ function buildRoundedOrthogonalPath(sections: ElkEdgeSection[], radius = 8): { p
 }
 
 export function StateNode({ data, selected }: NodeProps) {
-  const nodeData = data as StateFlowNodeData;
+  const nodeData = data as StateFlowNodeData & { compactDisplay?: boolean };
   const st = nodeData.state;
   const isActive = Boolean(nodeData.isActiveInSim);
   const isError = Boolean(nodeData.isErrorState);
+  const compactDisplay = Boolean(nodeData.compactDisplay);
   const sevClass = severityRing(nodeData.validationSeverity);
 
   if (st.type === 'initial') {
@@ -310,15 +311,15 @@ export function StateNode({ data, selected }: NodeProps) {
         </div>
       </div>
 
-      {/* Optional Short Description */}
-      {st.description && (
+      {/* Optional Short Description (hidden in Simple View unless selected) */}
+      {(!compactDisplay || selected) && st.description && (
         <p className="mt-1.5 line-clamp-2 text-[11.5px] leading-snug text-slate-400">
           {st.description}
         </p>
       )}
 
-      {/* Entry / Exit Actions */}
-      {(st.entryActions.length > 0 || st.exitActions.length > 0) && (
+      {/* Entry / Exit Actions (hidden in Simple View unless selected) */}
+      {(!compactDisplay || selected) && (st.entryActions.length > 0 || st.exitActions.length > 0) && (
         <div className="mt-2 space-y-0.5 border-t border-slate-800/90 pt-1.5 font-mono text-[10.5px]">
           {st.entryActions.slice(0, 2).map((act, i) => (
             <div key={i} className="truncate text-sky-300/90">
@@ -415,9 +416,10 @@ export function TransitionEdge({
   selected,
   markerEnd,
 }: EdgeProps) {
-  const edgeData = data as TransitionFlowEdgeData | undefined;
+  const edgeData = data as (TransitionFlowEdgeData & { compactDisplay?: boolean }) | undefined;
   const tr = edgeData?.transition;
   const isSelfLoop = Boolean(edgeData?.isSelfLoop);
+  const compactDisplay = Boolean(edgeData?.compactDisplay);
   const role = edgeData?.semanticRole ?? 'main';
 
   let edgePath = '';
@@ -527,7 +529,7 @@ export function TransitionEdge({
                 [{tr.guard}]
               </div>
             )}
-            {actionText && (
+            {(!compactDisplay || selected) && actionText && (
               <div
                 className={`mt-0.5 font-mono text-[10.5px] leading-tight text-sky-300 ${
                   selected ? 'whitespace-normal break-words' : 'truncate'
