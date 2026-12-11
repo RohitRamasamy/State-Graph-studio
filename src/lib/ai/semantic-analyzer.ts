@@ -1074,7 +1074,12 @@ export function buildModelFromSemantics(params: {
   for (const a of assumptions) {
     if (a.verified) continue;
     const stmt = a.statement.toLowerCase();
-    if (/monitoring|standby|idle/i.test(stmt) && !statesMap.has('monitoring') && !statesMap.has('idle')) {
+    if (
+      /monitoring|standby|idle/i.test(stmt) &&
+      /\b(fire|smoke|sens|detect|monitor|alarm)\b/i.test(fullText) &&
+      !statesMap.has('monitoring') &&
+      !statesMap.has('idle')
+    ) {
       const baseEntries = Array.from(statesMap.entries());
       const mon = ensureState('Monitoring', {
         isInitial: true,
@@ -1144,6 +1149,89 @@ export function buildModelFromSemantics(params: {
           description: a.statement,
         });
       }
+    }
+  }
+
+  // General intelligent gap-filling when user gave a brief idea (e.g., "ATM withdrawal", "Traffic light", "Vending machine")
+  // and requested/auto-accepted a preliminary draft model
+  if (params.draftWithUnresolved && statesMap.size <= 2) {
+    const lowerText = fullText.toLowerCase();
+    const clearBarePlaceholder = () => {
+      if (transitions.length === 0 && statesMap.size === 1) {
+        statesMap.clear();
+      }
+    };
+
+    if (/\b(traffic|signal)\b/i.test(lowerText) && !statesMap.has('red')) {
+      clearBarePlaceholder();
+      const red = ensureState('Red', { isInitial: true, description: 'Stop signal phase (assumed).', isDraftUnresolved: true });
+      const green = ensureState('Green', { description: 'Go signal phase (assumed).', isDraftUnresolved: true });
+      const yellow = ensureState('Yellow', { description: 'Caution transition phase (assumed).', isDraftUnresolved: true });
+      const amber = ensureState('Flashing Amber', { description: 'Fault / maintenance mode (assumed).', isDraftUnresolved: true });
+      addTransition({ source: red.id, target: green.id, event: 'TIMER_EXPIRED', afterMs: 30000, description: 'Red timer elapsed' });
+      addTransition({ source: green.id, target: yellow.id, event: 'TIMER_EXPIRED', afterMs: 25000, description: 'Green timer elapsed' });
+      addTransition({ source: yellow.id, target: red.id, event: 'TIMER_EXPIRED', afterMs: 5000, description: 'Yellow timer elapsed' });
+      addTransition({ source: red.id, target: amber.id, event: 'FAULT', isExceptionPath: true, description: 'Signal fault override' });
+      addTransition({ source: amber.id, target: red.id, event: 'REPAIRED', description: 'Return to normal cycle' });
+    } else if (/\b(atm|withdraw)\b/i.test(lowerText) && !statesMap.has('pin_verification')) {
+      clearBarePlaceholder();
+      const card = ensureState('Card Inserted', { isInitial: true, description: 'Awaiting PIN entry (assumed).', isDraftUnresolved: true });
+      const pin = ensureState('PIN Verification', { description: 'Verifying customer PIN (assumed).', isDraftUnresolved: true });
+      const bal = ensureState('Balance Check', { description: 'Checking account funds (assumed).', isDraftUnresolved: true });
+      const cash = ensureState('Cash Dispensed', { isFinal: true, description: 'Withdrawal completed (assumed).', isDraftUnresolved: true });
+      const retained = ensureState('Card Retained', { isFinal: true, description: 'Max PIN attempts exceeded (assumed).', isDraftUnresolved: true });
+      const declined = ensureState('Declined', { isFinal: true, description: 'Insufficient funds (assumed).', isDraftUnresolved: true });
+      contextVars.set('retryCount', { name: 'retryCount', type: 'number', initialValue: 0, description: 'PIN retry counter (assumed).', isRetryCounter: true, maxRetries: 3 });
+      addTransition({ source: card.id, target: pin.id, event: 'ENTER_PIN', description: 'Submit PIN' });
+      addTransition({ source: pin.id, target: pin.id, event: 'PIN_INVALID', guard: 'retryCount < 3', guardEvaluable: true, action: 'retryCount++', contextUpdates: [{ variable: 'retryCount', op: 'increment', value: 1 }], isExceptionPath: true, description: 'Retry PIN up to 3 times' });
+      addTransition({ source: pin.id, target: retained.id, event: 'PIN_LOCKOUT', guard: 'retryCount >= 3', guardEvaluable: true, isExceptionPath: true, description: 'Retain card after 3 failures' });
+      addTransition({ source: pin.id, target: bal.id, event: 'PIN_VALID', guard: 'retryCount < 3', guardEvaluable: true, description: 'PIN verified' });
+      addTransition({ source: bal.id, target: cash.id, event: 'FUNDS_OK', description: 'Sufficient balance' });
+      addTransition({ source: bal.id, target: declined.id, event: 'INSUFFICIENT_FUNDS', isExceptionPath: true, description: 'Decline withdrawal' });
+    } else if (/\b(hospital|patient|admission|triage)\b/i.test(lowerText) && !statesMap.has('triage_assessment')) {
+      clearBarePlaceholder();
+      const reg = ensureState('Registered', { isInitial: true, description: 'Patient registered at intake (assumed).', isDraftUnresolved: true });
+      const tri = ensureState('Triage Assessment', { description: 'Evaluating urgency (assumed).', isDraftUnresolved: true });
+      const icu = ensureState('Emergency ICU', { description: 'Critical care unit (assumed).', isDraftUnresolved: true });
+      const ward = ensureState('General Ward', { description: 'Standard inpatient care (assumed).', isDraftUnresolved: true });
+      const dis = ensureState('Discharged', { isFinal: true, description: 'Patient discharged (assumed).', isDraftUnresolved: true });
+      addTransition({ source: reg.id, target: tri.id, event: 'START_TRIAGE', description: 'Begin triage' });
+      addTransition({ source: tri.id, target: icu.id, event: 'CRITICAL_PRIORITY', guard: 'isEmergency == true', guardEvaluable: true, description: 'Route to ICU' });
+      addTransition({ source: tri.id, target: ward.id, event: 'STANDARD_PRIORITY', guard: 'isEmergency == false', guardEvaluable: true, description: 'Route to General Ward' });
+      addTransition({ source: icu.id, target: dis.id, event: 'DISCHARGE', description: 'Discharge after stabilization' });
+      addTransition({ source: ward.id, target: dis.id, event: 'DISCHARGE', description: 'Discharge patient' });
+      contextVars.set('isEmergency', { name: 'isEmergency', type: 'boolean', initialValue: false, description: 'Emergency triage flag (assumed).' });
+    } else if (/\b(shopping|e-?commerce|store|cart|checkout)\b/i.test(lowerText) && !statesMap.has('order_placed')) {
+      clearBarePlaceholder();
+      const cart = ensureState('Cart & Checkout', { isInitial: true, description: 'Items selected for checkout (assumed).', isDraftUnresolved: true });
+      const pay = ensureState('Payment Verification', { description: 'Authorizing payment (assumed).', isDraftUnresolved: true });
+      const proc = ensureState('Processing', { description: 'Preparing order for shipment (assumed).', isDraftUnresolved: true });
+      const ship = ensureState('Shipped', { description: 'In transit to customer (assumed).', isDraftUnresolved: true });
+      const del = ensureState('Delivered', { isFinal: true, description: 'Order delivered (assumed).', isDraftUnresolved: true });
+      const can = ensureState('Cancelled', { isFinal: true, description: 'Order cancelled (assumed).', isDraftUnresolved: true });
+      contextVars.set('retryCount', { name: 'retryCount', type: 'number', initialValue: 0, description: 'Payment retry counter (assumed).', isRetryCounter: true, maxRetries: 3 });
+      addTransition({ source: cart.id, target: pay.id, event: 'PLACE_ORDER', description: 'Submit checkout' });
+      addTransition({ source: pay.id, target: proc.id, event: 'PAYMENT_SUCCEEDED', description: 'Payment confirmed' });
+      addTransition({ source: pay.id, target: pay.id, event: 'PAYMENT_FAILED', guard: 'retryCount < 3', guardEvaluable: true, action: 'retryCount++', contextUpdates: [{ variable: 'retryCount', op: 'increment', value: 1 }], isExceptionPath: true, description: 'Retry payment' });
+      addTransition({ source: pay.id, target: can.id, event: 'RETRY_EXHAUSTED', guard: 'retryCount >= 3', guardEvaluable: true, isExceptionPath: true, description: 'Cancel on payment exhaustion' });
+      addTransition({ source: proc.id, target: ship.id, event: 'SHIP_ORDER', description: 'Dispatch package' });
+      addTransition({ source: ship.id, target: del.id, event: 'DELIVERED', description: 'Customer received order' });
+    } else if (statesMap.size <= 1) {
+      clearBarePlaceholder();
+      const idle = ensureState('Idle / Ready', { isInitial: true, description: `Waiting for trigger in ${params.problemDescription.trim()} (assumed).`, isDraftUnresolved: true });
+      const active = ensureState('Processing', { description: 'Primary operation active (assumed).', isDraftUnresolved: true });
+      const done = ensureState('Completed', { isFinal: true, description: 'Operation succeeded (assumed).', isDraftUnresolved: true });
+      const err = ensureState('Failed / Cancelled', { isFinal: true, description: 'Failure or cancellation outcome (assumed).', isDraftUnresolved: true });
+      addTransition({ source: idle.id, target: active.id, event: 'START', description: 'Start primary operation' });
+      addTransition({ source: active.id, target: done.id, event: 'SUCCEED', description: 'Complete successfully' });
+      addTransition({ source: active.id, target: err.id, event: 'FAIL_OR_CANCEL', isExceptionPath: true, description: 'Handle failure or cancellation' });
+      assumptions.push({
+        id: 'asm_generic_lifecycle',
+        statement: 'Filled in a standard Idle -> Processing -> Completed / Failed lifecycle because operational details were not specified.',
+        source: 'ai_inferred',
+        verified: false,
+        requirementRef: null,
+      });
     }
   }
 

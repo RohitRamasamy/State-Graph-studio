@@ -4,6 +4,10 @@ import {
 } from '@/lib/ai/semantic-analyzer';
 import { getPublicProviderStatus, invokeProviderJson } from '@/lib/ai/providers';
 import {
+  deleteStateFromModel,
+  updateStateInModel,
+} from '@/lib/diagram/layout';
+import {
   toIdentifier,
   validateCanonicalSchema,
   type CanonicalState,
@@ -578,5 +582,220 @@ export async function askTheDiagram(params: {
     answer: `Model "${model.name}" contains ${model.states.length} states (${model.states.map((s) => s.id).join(', ')}) and ${model.transitions.length} transitions. Try asking about a specific state name, event (e.g., "payment fails"), reachability ("Can it reach cancelled?"), retries, or unreachable states.`,
     referencedStateIds: [],
     referencedTransitionIds: [],
+  };
+}
+
+/** 9. Conversational Follow-Up Refinement: updates the canonical model from a chat-like instruction. */
+export async function refineModelConversationally(params: {
+  model: StateMachineModel;
+  instruction: string;
+}): Promise<{ model: StateMachineModel; reply: string; mode: 'live_llm' | 'mock_dev' }> {
+  const cleanInst = sanitizeUserInput(params.instruction, 'question').cleanText;
+  const status = getPublicProviderStatus();
+
+  if (!status.isMockDevMode) {
+    try {
+      const prompt = [
+        'Apply the user follow-up request to this Canonical State Machine JSON.',
+        'Keep existing valid states/transitions unless the user asked to modify or remove them.',
+        'Update problemDescription or assumptions if the user clarified or added new behavior.',
+        wrapUntrustedPromptData('follow_up_instruction', cleanInst),
+        wrapUntrustedPromptData('canonical_model', JSON.stringify(params.model)),
+        'Return JSON: { "reply": string, "model": StateMachineModel }',
+      ].join('\n\n');
+      const raw = await invokeProviderJson(status.activeProvider, prompt);
+      const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?|```$/gi, '')) as {
+        reply?: string;
+        model?: StateMachineModel;
+      };
+      if (parsed.model && validateCanonicalSchema(parsed.model).valid) {
+        return {
+          model: {
+            ...parsed.model,
+            modelVersion: params.model.modelVersion + 1,
+            updatedAt: new Date().toISOString(),
+          },
+          reply: parsed.reply || `Updated the diagram based on: "${cleanInst}".`,
+          mode: 'live_llm',
+        };
+      }
+    } catch {
+      // Fall back cleanly to deterministic refinement
+    }
+  }
+
+  let nextModel: StateMachineModel = {
+    ...params.model,
+    problemDescription: params.model.problemDescription
+      ? `${params.model.problemDescription.trim()} ${cleanInst}`.trim()
+      : cleanInst,
+    modelVersion: params.model.modelVersion + 1,
+    updatedAt: new Date().toISOString(),
+  };
+
+  // 1. Handle "rename X to Y"
+  const renameMatch = /\brename\s+["']?([a-zA-Z0-9_\s-]+?)["']?\s+(?:to|as)\s+["']?([a-zA-Z0-9_\s-]+?)["']?$/i.exec(
+    cleanInst
+  );
+  if (renameMatch) {
+    const [, fromTerm, toName] = renameMatch;
+    const matchState = nextModel.states.find(
+      (s) =>
+        s.id === toIdentifier(fromTerm) ||
+        s.name.toLowerCase() === fromTerm.trim().toLowerCase() ||
+        s.name.toLowerCase().includes(fromTerm.trim().toLowerCase())
+    );
+    if (matchState) {
+      const upd = updateStateInModel(nextModel, matchState.id, { name: toName.trim() });
+      return {
+        model: upd.model,
+        reply: `Renamed "${matchState.name}" to "${toName.trim()}".`,
+        mode: 'mock_dev',
+      };
+    }
+  }
+
+  // 2. Handle "remove / delete X"
+  const removeMatch = /\b(?:remove|delete|drop)\s+(?:the\s+)?(?:state\s+)?["']?([a-zA-Z0-9_\s-]+?)["']?$/i.exec(
+    cleanInst
+  );
+  if (removeMatch) {
+    const term = removeMatch[1].trim().toLowerCase();
+    const matchState = nextModel.states.find(
+      (s) => s.id === toIdentifier(term) || s.name.toLowerCase().includes(term)
+    );
+    if (matchState && nextModel.states.length > 1) {
+      nextModel = deleteStateFromModel(nextModel, matchState.id);
+      return {
+        model: nextModel,
+        reply: `Removed "${matchState.name}" and cleaned up its connected transitions.`,
+        mode: 'mock_dev',
+      };
+    }
+  }
+
+  // 3. Handle adding timeout / cancellation / approval / rejection / custom step cleanly
+  if (/\b(timeout|expire|timed?\s*out)\b/i.test(cleanInst) && !nextModel.states.some((s) => /timeout|expir/i.test(s.id))) {
+    const anchor =
+      nextModel.states.find((s) => !s.isFinal && !s.isInitial && !s.parentId) ??
+      nextModel.states.find((s) => !s.isFinal);
+    if (anchor) {
+      const tState: CanonicalState = {
+        id: 'timed_out',
+        name: 'Timed Out',
+        description: `Timeout added: ${cleanInst}`,
+        type: 'final',
+        isInitial: false,
+        isFinal: true,
+        parentId: null,
+        entryActions: [],
+        exitActions: [],
+      };
+      const tEdge: CanonicalTransition = {
+        id: `t_${nextModel.transitions.length + 1}`,
+        source: anchor.id,
+        target: tState.id,
+        event: 'TIMEOUT',
+        guard: null,
+        guardEvaluable: true,
+        action: 'Notify timeout',
+        description: cleanInst,
+        priority: 0,
+        requirementRef: `REQ-${nextModel.requirementReferences.length + 1}`,
+        isEventless: false,
+        afterMs: 30000,
+        isExceptionPath: true,
+      };
+      nextModel = {
+        ...nextModel,
+        states: [...nextModel.states, tState],
+        transitions: [...nextModel.transitions, tEdge],
+        requirementReferences: [
+          ...nextModel.requirementReferences,
+          { id: tEdge.requirementRef!, text: cleanInst, category: nextModel.domain },
+        ],
+      };
+      return {
+        model: nextModel,
+        reply: `Added a "Timed Out" terminal state connected from "${anchor.name}" on TIMEOUT.`,
+        mode: 'mock_dev',
+      };
+    }
+  }
+
+  if (/\b(cancel|withdraw|abort)\b/i.test(cleanInst) && !nextModel.states.some((s) => /cancel|withdraw|abort/i.test(s.id))) {
+    const anchor =
+      nextModel.states.find((s) => !s.isFinal && !s.isInitial && !s.parentId) ??
+      nextModel.states.find((s) => !s.isFinal);
+    if (anchor) {
+      const cState: CanonicalState = {
+        id: 'cancelled',
+        name: 'Cancelled',
+        description: `Cancellation path: ${cleanInst}`,
+        type: 'final',
+        isInitial: false,
+        isFinal: true,
+        parentId: null,
+        entryActions: [],
+        exitActions: [],
+      };
+      const cEdge: CanonicalTransition = {
+        id: `t_${nextModel.transitions.length + 1}`,
+        source: anchor.id,
+        target: cState.id,
+        event: 'CANCEL',
+        guard: null,
+        guardEvaluable: true,
+        action: 'Release resources & cancel',
+        description: cleanInst,
+        priority: 0,
+        requirementRef: `REQ-${nextModel.requirementReferences.length + 1}`,
+        isEventless: false,
+        isExceptionPath: true,
+      };
+      nextModel = {
+        ...nextModel,
+        states: [...nextModel.states, cState],
+        transitions: [...nextModel.transitions, cEdge],
+        requirementReferences: [
+          ...nextModel.requirementReferences,
+          { id: cEdge.requirementRef!, text: cleanInst, category: nextModel.domain },
+        ],
+      };
+      return {
+        model: nextModel,
+        reply: `Added a "Cancelled" terminal path from "${anchor.name}".`,
+        mode: 'mock_dev',
+      };
+    }
+  }
+
+  // 4. General follow-up: re-synthesize with combined prompt or regenerate section
+  const rebuilt = buildModelFromSemantics({
+    problemDescription: nextModel.problemDescription,
+    name: nextModel.name,
+    draftWithUnresolved: true,
+  });
+  if (rebuilt.states.length >= nextModel.states.length) {
+    return {
+      model: {
+        ...rebuilt,
+        id: params.model.id,
+        modelVersion: params.model.modelVersion + 1,
+      },
+      reply: `Updated the state diagram with your new detail (${rebuilt.states.length} states, ${rebuilt.transitions.length} transitions).`,
+      mode: 'mock_dev',
+    };
+  }
+
+  const regen = await regenerateSelectedSection({
+    model: nextModel,
+    selectedStateIds: [],
+    instruction: cleanInst,
+  });
+  return {
+    model: { ...regen.model, id: params.model.id },
+    reply: regen.note,
+    mode: regen.mode,
   };
 }

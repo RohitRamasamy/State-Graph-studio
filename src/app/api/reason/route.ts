@@ -9,6 +9,7 @@ import {
   explainTransition,
   findMissingScenarios,
   improveDiagram,
+  refineModelConversationally,
   regenerateSelectedSection,
 } from '@/lib/reasoning/engine';
 import { validateCanonicalSchema, type StateMachineModel } from '@/lib/schema/canonical';
@@ -26,6 +27,7 @@ const reasonSchema = z.object({
     'compare_versions',
     'regenerate_section',
     'ask',
+    'refine_chat',
   ]),
   model: z.unknown(),
   transitionId: z.string().optional(),
@@ -109,6 +111,17 @@ export async function POST(request: Request) {
             model,
             validation,
             question: parsed.data.question,
+          }),
+        });
+
+      case 'refine_chat':
+        if (!parsed.data.instruction) {
+          return NextResponse.json({ error: 'instruction is required.' }, { status: 400 });
+        }
+        return NextResponse.json({
+          result: await refineModelConversationally({
+            model,
+            instruction: parsed.data.instruction,
           }),
         });
     }

@@ -16,7 +16,7 @@ import { BenchmarkView } from '@/components/dashboard/BenchmarkView';
 import { DashboardView } from '@/components/dashboard/DashboardView';
 import { SettingsModal, type ProviderStatusPayload } from '@/components/dashboard/SettingsModal';
 import { DiagramCanvas } from '@/components/diagram/DiagramCanvas';
-import { LeftPanel, QUICK_EXAMPLES } from '@/components/workspace/LeftPanel';
+import { LeftPanel, QUICK_EXAMPLES, type ChatTurn } from '@/components/workspace/LeftPanel';
 import { RightPanel, type RightTabId } from '@/components/workspace/RightPanel';
 import type {
   ClarificationInput,
@@ -70,9 +70,9 @@ export default function HomePage() {
   const [rightTab, setRightTab] = useState<RightTabId>('inspect');
   const [showInspector, setShowInspector] = useState(true);
 
-  // Generation & AI status
+  // Generation & conversational chat state
   const [isGenerating, setIsGenerating] = useState(false);
-  const [generationStage, setGenerationStage] = useState<string | null>(null);
+  const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
   const [securityWarnings, setSecurityWarnings] = useState<string[]>([]);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -161,50 +161,8 @@ export default function HomePage() {
 
       setIsGenerating(true);
       setSecurityWarnings([]);
-      setGenerationStage('Classifying problem & analyzing behavioral completeness...');
 
       try {
-        if (!options.skipAnalysisGate) {
-          const analyzeRes = await fetch('/api/generate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              problemDescription: targetDesc,
-              name: targetName,
-              analyzeOnly: true,
-            }),
-          });
-          const analyzeJson = await analyzeRes.json();
-          if (analyzeJson.securityWarnings?.length) {
-            setSecurityWarnings(analyzeJson.securityWarnings);
-          }
-
-          const analysis = analyzeJson.analysis;
-          if (
-            analysis &&
-            (analysis.classification === 'INCOMPLETE_STATE_BASED' ||
-              analysis.classification === 'AMBIGUOUS') &&
-            (analysis.clarificationQuestions?.length ?? 0) > 0
-          ) {
-            setModel((prev) => ({
-              ...prev,
-              name: targetName,
-              problemDescription: targetDesc,
-              domain: analysis.detectedDomain ?? prev.domain,
-              classification: analysis.classification,
-              classificationConfidence: analysis.classificationConfidence,
-              classificationSummary: analysis.classificationSummary,
-              clarificationQuestions: analysis.clarificationQuestions,
-            }));
-            setGenerationStage(
-              `${analysis.classification}: ${analysis.clarificationQuestions.length} clarification question(s) ready. Answer or edit assumptions to generate a draft.`
-            );
-            setIsGenerating(false);
-            return;
-          }
-        }
-
-        setGenerationStage('Synthesizing canonical state machine & running 20-check validation...');
         const genRes = await fetch('/api/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -213,7 +171,8 @@ export default function HomePage() {
             name: targetName,
             clarifications: options.clarifications,
             editedAssumptions: options.editedAssumptions,
-            draftWithUnresolved: options.draftWithUnresolved,
+            // Auto-fill sensible defaults immediately like ChatGPT/Gemini so users are never blocked on a form
+            draftWithUnresolved: options.draftWithUnresolved ?? true,
           }),
         });
         const genJson = await genRes.json();
@@ -229,18 +188,92 @@ export default function HomePage() {
         commitModelEdit(nextModel, true);
         setSelectedStateId(null);
         setSelectedTransitionId(null);
-        const qLabel = genJson.validation?.metrics?.overallQuality?.label ?? 'Validated';
-        const qScore = genJson.validation?.metrics?.overallQuality?.score;
-        setGenerationStage(
-          `Completed (${genJson.mode === 'mock_dev' ? 'Dev Heuristic Mode' : genJson.provider} · ${qLabel}${qScore !== null && qScore !== undefined ? ` ${qScore}/100` : ''})`
-        );
+
+        const assumedCount = nextModel.assumptions.filter((a) => !a.verified).length;
+        const assistantText =
+          nextModel.modellingType === 'non_state_based' && nextModel.nonStateBasedReasoning
+            ? `${nextModel.nonStateBasedReasoning.reason}\n\nSuggested alternative: ${nextModel.nonStateBasedReasoning.suggestedAlternative}`
+            : `Created "${nextModel.name}" with ${nextModel.states.length} states and ${nextModel.transitions.length} transitions.${
+                assumedCount > 0
+                  ? ` I automatically filled in ${assumedCount} standard detail(s) (marked ASSUMED) where your description was brief—just tell me below if you'd like to change anything!`
+                  : ' Everything from your requirements is mapped cleanly. Tell me below if you want to add or tweak anything.'
+              }`;
+
+        const badge =
+          nextModel.modellingType === 'non_state_based'
+            ? 'Not State-Based'
+            : assumedCount > 0
+              ? `${nextModel.states.length} states · auto-filled`
+              : `${nextModel.states.length} states · ready`;
+
+        setChatHistory([
+          { id: `u_${Date.now()}`, role: 'user', text: targetDesc },
+          { id: `a_${Date.now() + 1}`, role: 'assistant', text: assistantText, badge },
+        ]);
       } catch (e) {
-        setGenerationStage(e instanceof Error ? `Error: ${e.message}` : 'Generation error');
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `err_${Date.now()}`,
+            role: 'assistant',
+            text: e instanceof Error ? `Error: ${e.message}` : 'Generation error',
+            badge: 'Error',
+          },
+        ]);
       } finally {
         setIsGenerating(false);
       }
     },
     [model.name, model.problemDescription, commitModelEdit]
+  );
+
+  const handleFollowUpRefine = useCallback(
+    async (instruction: string) => {
+      if (!instruction.trim()) return;
+      setIsGenerating(true);
+      setChatHistory((prev) => [
+        ...prev,
+        { id: `u_${Date.now()}`, role: 'user', text: instruction },
+      ]);
+
+      try {
+        const res = await fetch('/api/reason', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'refine_chat',
+            model,
+            instruction,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Could not refine diagram.');
+        const refined = json.result as { model: StateMachineModel; reply: string };
+        commitModelEdit(refined.model, true);
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now() + 1}`,
+            role: 'assistant',
+            text: refined.reply,
+            badge: `${refined.model.states.length} states`,
+          },
+        ]);
+      } catch (e) {
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `err_${Date.now()}`,
+            role: 'assistant',
+            text: e instanceof Error ? e.message : 'Refinement failed',
+            badge: 'Error',
+          },
+        ]);
+      } finally {
+        setIsGenerating(false);
+      }
+    },
+    [model, commitModelEdit]
   );
 
   // Auto-generate initial example on first mount so canvas opens populated and immediately interactive
@@ -367,6 +400,7 @@ export default function HomePage() {
             onClick={() => {
               const blank = createEmptyModel();
               setModel(blank);
+              setChatHistory([]);
               setPast([]);
               setFuture([]);
               setSavedVersions([]);
@@ -474,12 +508,11 @@ export default function HomePage() {
               machineName={model.name}
               problemDescription={model.problemDescription}
               classification={model.classification}
-              classificationConfidence={model.classificationConfidence}
-              classificationSummary={model.classificationSummary}
               clarificationQuestions={model.clarificationQuestions}
+              assumptions={model.assumptions}
               requirementReferences={model.requirementReferences}
               transitions={model.transitions}
-              generationStage={generationStage}
+              chatHistory={chatHistory}
               isGenerating={isGenerating}
               isMockDevMode={providerStatus.isMockDevMode}
               configurationWarning={providerStatus.configurationWarning}
@@ -489,6 +522,15 @@ export default function HomePage() {
                 setModel((m) => ({ ...m, problemDescription }))
               }
               onGenerate={handleGenerate}
+              onFollowUpRefine={handleFollowUpRefine}
+              onStartNewIdea={() => {
+                const blank = createEmptyModel({ name: 'New State Machine' });
+                setModel(blank);
+                setChatHistory([]);
+                setPast([]);
+                setFuture([]);
+                setSimulation(createSimulationSession(blank));
+              }}
             />
 
             <DiagramCanvas

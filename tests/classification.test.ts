@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateStateMachine } from '@/lib/ai/providers';
 import { analyzeProblemDescription, buildModelFromSemantics } from '@/lib/ai/semantic-analyzer';
+import { refineModelConversationally } from '@/lib/reasoning/engine';
 import { validateStateMachineModel } from '@/lib/validator/engine';
 
 describe('4-Way Problem Classification, Dynamic Clarification & Separated Scoring', () => {
@@ -108,5 +109,46 @@ describe('4-Way Problem Classification, Dynamic Clarification & Separated Scorin
     expect(out.validation.metrics.structuralValidation).toBe(100);
     expect(out.validation.metrics.modelCompleteness).toBeGreaterThanOrEqual(80);
     expect(out.validation.metrics.requirementCoverage).toBeGreaterThanOrEqual(80);
+  });
+
+  it('auto-fills meaningful state diagrams immediately for brief ideas and supports conversational follow-up tweaks', async () => {
+    for (const idea of [
+      'Traffic light controller',
+      'ATM withdrawal system',
+      'A hospital patient admission system',
+      'vending machine',
+    ]) {
+      const out = await generateStateMachine({
+        problemDescription: idea,
+        name: idea,
+        draftWithUnresolved: true,
+      });
+      expect(out.model.states.length).toBeGreaterThanOrEqual(4);
+      expect(out.model.transitions.length).toBeGreaterThanOrEqual(3);
+      expect(out.validation.valid).toBe(true);
+    }
+
+    const fire = await generateStateMachine({
+      problemDescription: 'fire sensing machine',
+      name: 'Fire Sensor',
+      draftWithUnresolved: true,
+    });
+    const withTimeout = await refineModelConversationally({
+      model: fire.model,
+      instruction: 'Add timeout path if nobody responds',
+    });
+    expect(withTimeout.model.states.some((s) => s.id === 'timed_out')).toBe(true);
+
+    const renamed = await refineModelConversationally({
+      model: withTimeout.model,
+      instruction: 'Rename Alarm Active to Siren On',
+    });
+    expect(renamed.model.states.some((s) => s.name === 'Siren On')).toBe(true);
+
+    const removed = await refineModelConversationally({
+      model: renamed.model,
+      instruction: 'Remove Suppression Active',
+    });
+    expect(removed.model.states.some((s) => s.id === 'suppression_active')).toBe(false);
   });
 });

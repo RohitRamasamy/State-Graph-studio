@@ -8,10 +8,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  HelpCircle,
   Loader2,
-  Play,
-  SkipForward,
+  MessageSquarePlus,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -21,6 +19,7 @@ import type {
 import type {
   CanonicalTransition,
   ClarificationQuestion,
+  ModelAssumption,
   ProblemClassification,
   RequirementReference,
 } from '@/lib/schema/canonical';
@@ -30,6 +29,13 @@ export interface ExamplePrompt {
   label: string;
   domain: string;
   prompt: string;
+}
+
+export interface ChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  badge?: string;
 }
 
 export const QUICK_EXAMPLES: ExamplePrompt[] = [
@@ -53,17 +59,23 @@ export const QUICK_EXAMPLES: ExamplePrompt[] = [
     prompt: 'Traffic light controller',
   },
   {
+    id: 'ex_atm',
+    label: 'ATM Withdrawal',
+    domain: 'Banking & FinTech',
+    prompt: 'ATM withdrawal system',
+  },
+  {
+    id: 'ex_hospital',
+    label: 'Hospital Admission',
+    domain: 'Healthcare',
+    prompt: 'A hospital patient admission system',
+  },
+  {
     id: 'ex_concurrent',
     label: 'Concurrent Release Workflow',
     domain: 'Enterprise Workflows',
     prompt:
       'An enterprise release starts preparation. In parallel: security audit, performance benchmarking, and documentation review execute concurrently. Once all parallel regions complete, final release sign-off completes.',
-  },
-  {
-    id: 'ex_ambiguous',
-    label: 'Ambiguous Review',
-    domain: 'Enterprise Workflows',
-    prompt: 'User submits an application and the application gets reviewed.',
   },
   {
     id: 'ex_non_state',
@@ -77,12 +89,11 @@ interface LeftPanelProps {
   machineName: string;
   problemDescription: string;
   classification?: ProblemClassification;
-  classificationConfidence?: number;
-  classificationSummary?: string;
   clarificationQuestions: ClarificationQuestion[];
+  assumptions?: ModelAssumption[];
   requirementReferences?: RequirementReference[];
   transitions?: CanonicalTransition[];
-  generationStage: string | null;
+  chatHistory: ChatTurn[];
   isGenerating: boolean;
   isMockDevMode: boolean;
   configurationWarning: string | null;
@@ -97,6 +108,8 @@ interface LeftPanelProps {
     overrideName?: string;
     overrideDescription?: string;
   }) => Promise<void>;
+  onFollowUpRefine: (instruction: string) => Promise<void>;
+  onStartNewIdea: () => void;
 }
 
 export function LeftPanel(props: LeftPanelProps) {
@@ -104,12 +117,11 @@ export function LeftPanel(props: LeftPanelProps) {
     machineName,
     problemDescription,
     classification,
-    classificationConfidence,
-    classificationSummary,
     clarificationQuestions,
+    assumptions = [],
     requirementReferences = [],
     transitions = [],
-    generationStage,
+    chatHistory,
     isGenerating,
     isMockDevMode,
     configurationWarning,
@@ -117,23 +129,33 @@ export function LeftPanel(props: LeftPanelProps) {
     onChangeName,
     onChangeDescription,
     onGenerate,
+    onFollowUpRefine,
+    onStartNewIdea,
   } = props;
 
+  const [inputText, setInputText] = useState('');
+  const [composeMode, setComposeMode] = useState<'refine' | 'new'>('refine');
+  const [showQuestions, setShowQuestions] = useState(false);
+  const [showReqChecklist, setShowReqChecklist] = useState(false);
   const [answers, setAnswers] = useState<
     Record<string, { status: 'answered' | 'skipped' | 'assumed'; answer: string }>
   >({});
-  const [editedAssumptions, setEditedAssumptions] = useState<
-    Record<string, { statement: string; enabled: boolean }>
-  >({});
-  const [showAssumptionsEditor, setShowAssumptionsEditor] = useState(false);
-  const [showReqChecklist, setShowReqChecklist] = useState(false);
 
-  const setQuestionState = (
-    id: string,
-    status: 'answered' | 'skipped' | 'assumed',
-    answer = ''
-  ) => {
-    setAnswers((prev) => ({ ...prev, [id]: { status, answer } }));
+  const hasActiveModel = chatHistory.length > 0 && Boolean(problemDescription.trim());
+  const effectiveMode = hasActiveModel && composeMode === 'refine' ? 'refine' : 'new';
+
+  const handleSubmit = async () => {
+    const text = inputText.trim();
+    if (!text || isGenerating) return;
+    setInputText('');
+
+    if (effectiveMode === 'refine') {
+      await onFollowUpRefine(text);
+    } else {
+      onChangeDescription(text);
+      setComposeMode('refine');
+      await onGenerate({ overrideDescription: text, skipAnalysisGate: true });
+    }
   };
 
   const buildClarificationsPayload = (): ClarificationInput[] =>
@@ -155,111 +177,86 @@ export function LeftPanel(props: LeftPanelProps) {
       };
     });
 
-  const buildEditedAssumptionsPayload = (): EditableAssumptionInput[] =>
-    clarificationQuestions.map((q) => {
-      const ed = editedAssumptions[q.id];
-      return {
-        id: q.id,
-        statement: ed?.statement ?? q.defaultAssumption ?? `Unresolved: ${q.question}`,
-        enabled: ed?.enabled ?? true,
-      };
-    });
-
   const coveredReqIds = new Set(transitions.map((t) => t.requirementRef).filter(Boolean));
+  const unverifiedCount = assumptions.filter((a) => !a.verified).length;
 
   return (
     <aside className="flex h-full min-h-0 flex-col border-r border-slate-800 bg-slate-950/95">
-      {/* Compact Header */}
-      <div className="border-b border-slate-800 px-4 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <input
-            type="text"
-            value={machineName}
-            onChange={(e) => onChangeName(e.target.value)}
-            placeholder="Untitled Idea"
-            className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-slate-100 placeholder-slate-500 focus:outline-none"
-            title="Click to rename machine"
-          />
-          {isMockDevMode ? (
-            <span
-              className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300"
-              title={configurationWarning ?? 'Heuristic Mode'}
-            >
-              Dev Mode
-            </span>
-          ) : (
-            <span className="shrink-0 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-              Live AI
-            </span>
-          )}
-        </div>
+      {/* Clean Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2.5">
+        <input
+          type="text"
+          value={machineName}
+          onChange={(e) => onChangeName(e.target.value)}
+          placeholder="Untitled Idea"
+          className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-slate-100 placeholder-slate-500 focus:outline-none"
+          title="Click to rename"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setComposeMode('new');
+            setInputText('');
+            onStartNewIdea();
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[10.5px] text-slate-300 hover:border-indigo-500 hover:text-white"
+          title="Start a brand new idea"
+        >
+          <MessageSquarePlus className="h-3 w-3" /> New Idea
+        </button>
+        <span
+          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+            isMockDevMode
+              ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+              : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+          }`}
+          title={configurationWarning ?? 'AI Provider Status'}
+        >
+          {isMockDevMode ? 'Dev AI' : 'Live AI'}
+        </span>
       </div>
 
+      {/* ChatGPT / Gemini Conversational Stream */}
       <div className="flex-1 space-y-3 overflow-y-auto p-3.5">
-        {/* ChatGPT-style Prompt Composer */}
-        <div className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-3 shadow-lg focus-within:border-indigo-500">
-          <textarea
-            value={problemDescription}
-            onChange={(e) => onChangeDescription(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && problemDescription.trim()) {
-                e.preventDefault();
-                onGenerate({ skipAnalysisGate: false });
-              }
-            }}
-            rows={5}
-            placeholder="Describe your idea like you'd tell ChatGPT... (e.g., 'fire sensing machine' or 'customer orders food, pays, retries 3 times if failed...')"
-            className="w-full resize-none bg-transparent text-xs leading-relaxed text-slate-100 placeholder-slate-500 focus:outline-none"
-          />
-          <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2">
-            <select
-              value=""
-              onChange={(e) => {
-                const ex = QUICK_EXAMPLES.find((x) => x.id === e.target.value);
-                if (!ex) return;
-                onChangeName(ex.label);
-                onChangeDescription(ex.prompt);
-                setAnswers({});
-                setEditedAssumptions({});
-                onGenerate({
-                  overrideName: ex.label,
-                  overrideDescription: ex.prompt,
-                  skipAnalysisGate: false,
-                });
-              }}
-              className="max-w-[140px] truncate rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-600 focus:outline-none"
-              title="Load an example problem"
-            >
-              <option value="" disabled>
-                Examples ▾
-              </option>
-              {QUICK_EXAMPLES.map((ex) => (
-                <option key={ex.id} value={ex.id}>
-                  {ex.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={isGenerating || !problemDescription.trim()}
-              onClick={() => onGenerate({ skipAnalysisGate: false })}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Generate State Machine (⌘+Enter)"
-            >
-              {isGenerating ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Thinking...
-                </>
-              ) : (
-                <>
-                  <ArrowUp className="h-3.5 w-3.5" />
-                  Generate
-                </>
-              )}
-            </button>
+        {chatHistory.length === 0 && (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 text-xs leading-relaxed text-slate-300">
+            <div className="flex items-center gap-1.5 font-semibold text-indigo-300">
+              <Sparkles className="h-3.5 w-3.5" /> Describe any idea
+            </div>
+            <p className="mt-1.5 text-[11.5px] text-slate-400">
+              Tell me what you want to build in plain language—even a short phrase like{' '}
+              <span className="text-slate-200">&quot;fire sensing machine&quot;</span> or{' '}
+              <span className="text-slate-200">&quot;vending machine&quot;</span>. I&apos;ll generate a complete state diagram immediately and fill any missing steps cleanly.
+            </p>
           </div>
-        </div>
+        )}
+
+        {chatHistory.map((turn) => (
+          <div
+            key={turn.id}
+            className={`rounded-xl px-3 py-2.5 text-[11.5px] leading-relaxed ${
+              turn.role === 'user'
+                ? 'ml-4 border border-indigo-500/30 bg-indigo-950/35 text-slate-100'
+                : 'mr-2 border border-slate-800 bg-slate-900/75 text-slate-200'
+            }`}
+          >
+            <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+              <span
+                className={`font-semibold ${
+                  turn.role === 'user' ? 'text-indigo-300' : 'text-emerald-300'
+                }`}
+              >
+                {turn.role === 'user' ? 'You' : 'StateGraph'}
+              </span>
+              {turn.badge && (
+                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[9.5px] text-slate-300">
+                  {turn.badge}
+                </span>
+              )}
+            </div>
+            <p className="whitespace-pre-wrap">{turn.text}</p>
+          </div>
+        ))}
 
         {securityWarnings.length > 0 && (
           <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-2.5 text-[11px] text-rose-200">
@@ -274,48 +271,26 @@ export function LeftPanel(props: LeftPanelProps) {
           </div>
         )}
 
-        {/* Conversational Assistant Response Bubble */}
-        {(classificationSummary || generationStage) && (
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-[11px]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-semibold text-indigo-300">
-                <Sparkles className="h-3.5 w-3.5" /> Assistant
-              </span>
-              {classification && (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    classification === 'VALID_STATE_BASED'
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : classification === 'INCOMPLETE_STATE_BASED'
-                        ? 'bg-indigo-500/15 text-indigo-300'
-                        : classification === 'AMBIGUOUS'
-                          ? 'bg-amber-500/15 text-amber-300'
-                          : 'bg-rose-500/15 text-rose-300'
-                  }`}
-                >
-                  {classification === 'VALID_STATE_BASED'
-                    ? 'Ready'
-                    : classification === 'INCOMPLETE_STATE_BASED'
-                      ? 'Needs Details'
-                      : classification === 'AMBIGUOUS'
-                        ? 'Multiple Paths'
-                        : 'Not State-Based'}
-                </span>
-              )}
-            </div>
-            {classificationSummary ? (
-              <p className="mt-1.5 leading-relaxed text-slate-200">{classificationSummary}</p>
-            ) : (
-              generationStage && (
-                <p className="mt-1.5 leading-relaxed text-slate-300">{generationStage}</p>
-              )
-            )}
+        {/* Quick 1-click tweak suggestions when a valid diagram is open */}
+        {hasActiveModel && classification !== 'NOT_NATURALLY_STATE_BASED' && (
+          <div className="flex flex-wrap gap-1.5">
+            {['Add timeout path', 'Allow user cancel', 'Add 3 retries on fail'].map((hint) => (
+              <button
+                key={hint}
+                type="button"
+                disabled={isGenerating}
+                onClick={() => onFollowUpRefine(hint)}
+                className="rounded-full border border-slate-800 bg-slate-900/60 px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-indigo-500/60 hover:text-white disabled:opacity-40"
+              >
+                + {hint}
+              </button>
+            ))}
           </div>
         )}
 
-        {/* Lossless Requirements Checklist (guarantees zero missed user details) */}
+        {/* Collapsible Requirements Preserved Checklist */}
         {requirementReferences.length > 0 && (
-          <div className="rounded-xl border border-slate-800 bg-slate-900/50">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/45">
             <button
               type="button"
               onClick={() => setShowReqChecklist((v) => !v)}
@@ -323,7 +298,12 @@ export function LeftPanel(props: LeftPanelProps) {
             >
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                Requirements Preserved ({requirementReferences.length})
+                Requirements ({requirementReferences.length})
+                {unverifiedCount > 0 && (
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] text-amber-300">
+                    {unverifiedCount} assumed
+                  </span>
+                )}
               </span>
               {showReqChecklist ? (
                 <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
@@ -332,11 +312,11 @@ export function LeftPanel(props: LeftPanelProps) {
               )}
             </button>
             {showReqChecklist && (
-              <div className="space-y-1.5 border-t border-slate-800 p-2.5 text-[10px]">
+              <div className="space-y-1 border-t border-slate-800 p-2 text-[10px]">
                 {requirementReferences.map((req) => (
                   <div
                     key={req.id}
-                    className="flex items-start gap-2 rounded bg-slate-950/70 px-2 py-1.5"
+                    className="flex items-start gap-2 rounded bg-slate-950/70 px-2 py-1"
                   >
                     <span className="shrink-0 font-mono text-indigo-300">{req.id}</span>
                     <span className="flex-1 text-slate-300">{req.text}</span>
@@ -350,154 +330,159 @@ export function LeftPanel(props: LeftPanelProps) {
           </div>
         )}
 
-        {/* Conversational Clarifications & Optional Assumption Editor */}
+        {/* Optional Collapsible Refinement Questions (never blocks initial diagram!) */}
         {clarificationQuestions.length > 0 && (
-          <div className="space-y-2.5 rounded-xl border border-amber-500/30 bg-slate-900/80 p-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                <HelpCircle className="h-3.5 w-3.5" />
-                Quick Clarifications ({clarificationQuestions.length})
+          <div className="rounded-xl border border-slate-800 bg-slate-900/45">
+            <button
+              type="button"
+              onClick={() => setShowQuestions((v) => !v)}
+              className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-medium text-amber-300 hover:bg-slate-900/80"
+            >
+              <span>Optional Details ({clarificationQuestions.length} questions)</span>
+              {showQuestions ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {showQuestions && (
+              <div className="space-y-2 border-t border-slate-800 p-2.5 text-[11px]">
+                {clarificationQuestions.map((q) => {
+                  const local = answers[q.id];
+                  return (
+                    <div key={q.id} className="rounded-lg border border-slate-800 bg-slate-950/80 p-2">
+                      <div className="font-medium text-slate-200">{q.question}</div>
+                      <input
+                        type="text"
+                        value={local?.answer ?? q.answer ?? ''}
+                        onChange={(e) =>
+                          setAnswers((prev) => ({
+                            ...prev,
+                            [q.id]: { status: 'answered', answer: e.target.value },
+                          }))
+                        }
+                        placeholder={q.defaultAssumption || 'Type answer...'}
+                        className="mt-1.5 w-full rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() =>
+                    onGenerate({
+                      clarifications: buildClarificationsPayload(),
+                      draftWithUnresolved: true,
+                      skipAnalysisGate: true,
+                    })
+                  }
+                  className="flex w-full items-center justify-center gap-1 rounded-md bg-emerald-600 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                >
+                  <Check className="h-3 w-3" /> Update Diagram with Answers
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowAssumptionsEditor((v) => !v)}
-                className="text-[10px] text-sky-300 hover:underline"
-              >
-                {showAssumptionsEditor ? 'Hide Assumptions' : 'Edit Assumptions'}
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {clarificationQuestions.map((q) => {
-                const local = answers[q.id];
-                const effectiveStatus = local?.status ?? q.status;
-                const edited = editedAssumptions[q.id];
-                const assumptionEnabled = edited?.enabled ?? true;
-                const assumptionText =
-                  edited?.statement ?? q.defaultAssumption ?? `Unresolved: ${q.question}`;
-
-                return (
-                  <div
-                    key={q.id}
-                    className="rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-[11px]"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="font-medium text-slate-200">{q.question}</span>
-                      <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
-                          q.impact === 'critical'
-                            ? 'bg-rose-500/20 text-rose-300'
-                            : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {q.impact}
-                      </span>
-                    </div>
-
-                    <input
-                      type="text"
-                      value={local?.answer ?? q.answer ?? ''}
-                      onChange={(e) => setQuestionState(q.id, 'answered', e.target.value)}
-                      placeholder="Reply naturally..."
-                      className="mt-1.5 w-full rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-                    />
-
-                    {showAssumptionsEditor && (
-                      <div className="mt-2 rounded border border-slate-800/80 bg-slate-900/50 p-1.5">
-                        <label className="flex items-center gap-1.5 text-[10px] text-sky-300">
-                          <input
-                            type="checkbox"
-                            checked={assumptionEnabled}
-                            onChange={(e) =>
-                              setEditedAssumptions((prev) => ({
-                                ...prev,
-                                [q.id]: { statement: assumptionText, enabled: e.target.checked },
-                              }))
-                            }
-                            className="accent-sky-500"
-                          />
-                          Draft Assumption (Unconfirmed):
-                        </label>
-                        <input
-                          type="text"
-                          disabled={!assumptionEnabled}
-                          value={assumptionText}
-                          onChange={(e) =>
-                            setEditedAssumptions((prev) => ({
-                              ...prev,
-                              [q.id]: { statement: e.target.value, enabled: assumptionEnabled },
-                            }))
-                          }
-                          className="mt-1 w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[10px] text-slate-300 disabled:opacity-40"
-                        />
-                      </div>
-                    )}
-
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setQuestionState(q.id, 'assumed', assumptionText)}
-                        className={`flex items-center gap-1 rounded px-2 py-0.5 text-[10px] ${
-                          effectiveStatus === 'assumed'
-                            ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        <Check className="h-2.5 w-2.5" /> Assume Default
-                      </button>
-                      {q.impact === 'optional' && (
-                        <button
-                          type="button"
-                          onClick={() => setQuestionState(q.id, 'skipped', '')}
-                          className={`flex items-center gap-1 rounded px-2 py-0.5 text-[10px] ${
-                            effectiveStatus === 'skipped'
-                              ? 'bg-slate-700 text-slate-100'
-                              : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
-                          }`}
-                        >
-                          <SkipForward className="h-2.5 w-2.5" /> Skip
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-col gap-1.5 pt-1">
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={() =>
-                  onGenerate({
-                    clarifications: buildClarificationsPayload(),
-                    editedAssumptions: buildEditedAssumptionsPayload(),
-                    draftWithUnresolved: false,
-                    skipAnalysisGate: true,
-                  })
-                }
-                className="flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-              >
-                <Play className="h-3 w-3" /> Apply Answers &amp; Generate
-              </button>
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={() =>
-                  onGenerate({
-                    clarifications: buildClarificationsPayload(),
-                    editedAssumptions: buildEditedAssumptionsPayload(),
-                    draftWithUnresolved: true,
-                    skipAnalysisGate: true,
-                  })
-                }
-                className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800 disabled:opacity-50"
-              >
-                Generate Preliminary Draft (with Assumed Rules)
-              </button>
-            </div>
+            )}
           </div>
         )}
+      </div>
+
+      {/* Bottom Sticky ChatGPT / Gemini Composer */}
+      <div className="border-t border-slate-800 bg-slate-950 p-3">
+        <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-2.5 shadow-xl focus-within:border-indigo-500">
+          {hasActiveModel && (
+            <div className="mb-1.5 flex items-center justify-between text-[10px]">
+              <div className="flex items-center gap-1 rounded-md bg-slate-950 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setComposeMode('refine')}
+                  className={`rounded px-2 py-0.5 font-medium ${
+                    effectiveMode === 'refine'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Tweak Diagram
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setComposeMode('new')}
+                  className={`rounded px-2 py-0.5 font-medium ${
+                    effectiveMode === 'new'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  New Idea
+                </button>
+              </div>
+              <span className="text-slate-500">Enter to send</span>
+            </div>
+          )}
+
+          <textarea
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSubmit();
+              }
+            }}
+            rows={3}
+            placeholder={
+              effectiveMode === 'refine'
+                ? 'Tell me what to change or add (e.g., "add a timeout", "remove cancelled", "rename Shipped to In Transit")...'
+                : 'Tell me your idea like ChatGPT (e.g., "fire sensing machine", "vending machine", or a full spec)...'
+            }
+            className="w-full resize-none bg-transparent text-xs leading-relaxed text-slate-100 placeholder-slate-500 focus:outline-none"
+          />
+
+          <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2">
+            <select
+              value=""
+              onChange={(e) => {
+                const ex = QUICK_EXAMPLES.find((x) => x.id === e.target.value);
+                if (!ex) return;
+                onChangeName(ex.label);
+                onChangeDescription(ex.prompt);
+                setAnswers({});
+                setComposeMode('refine');
+                onGenerate({
+                  overrideName: ex.label,
+                  overrideDescription: ex.prompt,
+                  draftWithUnresolved: true,
+                  skipAnalysisGate: true,
+                });
+              }}
+              className="max-w-[145px] truncate rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-600 focus:outline-none"
+              title="Try an example idea"
+            >
+              <option value="" disabled>
+                Examples ▾
+              </option>
+              {QUICK_EXAMPLES.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              disabled={isGenerating || !inputText.trim()}
+              onClick={handleSubmit}
+              className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isGenerating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ArrowUp className="h-3.5 w-3.5" />
+              )}
+              {effectiveMode === 'refine' ? 'Update' : 'Create'}
+            </button>
+          </div>
+        </div>
       </div>
     </aside>
   );
